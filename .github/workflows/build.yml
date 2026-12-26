@@ -1,0 +1,173 @@
+name: Soup APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Fayllar
+        run: |
+          mkdir -p app/src/main/java/az/soup
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'az.soup'
+            compileSdk 34
+            defaultConfig { applicationId 'az.soup'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+            <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+            <queries>
+              <intent>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+              </intent>
+            </queries>
+            <application android:label="Soup">
+              <activity android:name=".MainActivity" android:exported="true" android:showWhenLocked="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/az/soup/MainActivity.java <<'EOF'
+          package az.soup;
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.ResolveInfo;
+          import android.database.Cursor;
+          import android.media.MediaPlayer;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.MediaStore;
+          import android.speech.RecognizerIntent;
+          import android.widget.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+            TextView text;
+            MediaPlayer player;
+
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(LinearLayout.VERTICAL);
+              box.setGravity(17);
+              text = new TextView(this);
+              text.setTextSize(24);
+              text.setGravity(17);
+              text.setText("Salam, mən Soup-am");
+              Button talk = new Button(this);
+              talk.setText("Danış");
+              talk.setTextSize(32);
+              talk.setOnClickListener(v -> listen());
+              box.addView(text);
+              box.addView(talk);
+              setContentView(box);
+              String p = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO" : "android.permission.READ_EXTERNAL_STORAGE";
+              requestPermissions(new String[]{p}, 1);
+            }
+
+            void listen() {
+              Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+              i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "az-AZ");
+              try { startActivityForResult(i, 2); }
+              catch (Exception e) { text.setText("Google səs tanıması tapılmadı"); }
+            }
+
+            protected void onActivityResult(int req, int res, Intent data) {
+              if (req != 2 || res != RESULT_OK || data == null) return;
+              String said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).get(0);
+              text.setText(said);
+              run(norm(said));
+            }
+
+            static String norm(String s) {
+              return s.toLowerCase(Locale.ROOT).replace("\u0307", "").replace('ı', 'i').trim();
+            }
+
+            static String clean(String s, String words) {
+              for (String w : words.split(",")) s = s.replace(norm(w), " ");
+              return s.replaceAll("\\s+", " ").trim();
+            }
+
+            void run(String c) {
+              if (c.contains("dayandir") || c.contains("saxla")) { stop(); return; }
+              if (c.contains("youtube") || c.contains("yutub")) {
+                youtube(clean(c, "youtube-da,youtube da,youtubeda,youtube,yutubda,yutub,musiqisini,musiqi,mahnısını,mahnı,səsləndir,qoş,oxut,aç"));
+                return;
+              }
+              if (c.contains("musiqi") || c.contains("mahni") || c.contains("səsləndir")) {
+                music(clean(c, "musiqisini,musiqi,mahnısını,mahnı,səsləndir,qoş,oxut,aç"));
+                return;
+              }
+              String name = clean(c, "proqramını,proqramına,proqrama,proqramı,daxil ol,aç,gir");
+              Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+              for (ResolveInfo r : getPackageManager().queryIntentActivities(main, 0)) {
+                String label = norm(r.loadLabel(getPackageManager()).toString());
+                if (!name.isEmpty() && label.contains(name)) {
+                  if (locked()) return;
+                  startActivity(getPackageManager().getLaunchIntentForPackage(r.activityInfo.packageName));
+                  return;
+                }
+              }
+              text.setText("Başa düşmədim: " + c);
+            }
+
+            boolean locked() {
+              boolean l = ((KeyguardManager) getSystemService(KEYGUARD_SERVICE)).isKeyguardLocked();
+              if (l) text.setText("Əvvəlcə kilidi açın");
+              return l;
+            }
+
+            void youtube(String q) {
+              if (locked()) return;
+              stop();
+              Intent i = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
+              i.setPackage("com.google.android.youtube");
+              i.putExtra(SearchManager.QUERY, q.isEmpty() ? "musiqi" : q);
+              try { startActivity(i); }
+              catch (Exception e) {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))));
+              }
+            }
+
+            void music(String q) {
+              List<Uri> found = new ArrayList<>();
+              Uri all = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+              try (Cursor c = getContentResolver().query(all, new String[]{"_id", "title"}, "is_music != 0", null, null)) {
+                while (c != null && c.moveToNext())
+                  if (norm(String.valueOf(c.getString(1))).contains(q))
+                    found.add(ContentUris.withAppendedId(all, c.getLong(0)));
+              } catch (SecurityException e) { text.setText("Musiqiyə icazə verin"); return; }
+              if (found.isEmpty()) { text.setText("Mahnı tapılmadı"); return; }
+              stop();
+              player = MediaPlayer.create(this, found.get(new Random().nextInt(found.size())));
+              if (player != null) player.start();
+            }
+
+            void stop() {
+              if (player != null) { player.release(); player = null; }
+            }
+
+            protected void onDestroy() { stop(); super.onDestroy(); }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: {name: Soup, path: app/build/outputs/apk/debug/app-debug.apk}
